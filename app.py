@@ -7,7 +7,7 @@ import io
 
 st.set_page_config(page_title="KNN Классификация", layout="wide")
 st.title('Классификация методом KNN')
-st.write("Загрузите ваш CSV-файл с данными (последняя колонка будет считаться целевой переменной).")
+st.write("Загрузите файл с данными")
 
 def load_data():
     uploaded_file = st.file_uploader("Выберите CSV файл", type="csv")
