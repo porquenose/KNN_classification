@@ -3,66 +3,86 @@ import pandas as pd
 import numpy as np
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.preprocessing import StandardScaler
+import io
 
-# --- 1. Загрузка и кэширование данных и модели ---
-@st.cache_data
-def load_data():
-    # Загружаем файл, который лежит рядом с app.py
-    df = pd.read_csv('train_data.csv')
-    return df
-
-@st.cache_resource
-def train_model(df):
-    # Разделяем на признаки и цель
-    X = df.drop(columns=['target'])
-    y = df['target']
-    
-    # Обучаем KNN (k=5, можно изменить)
-    model = KNeighborsClassifier(n_neighbors=5)
-    model.fit(X, y)
-    
-    # Сохраняем scaler, чтобы использовать его для новых данных
-    # (В нашем случае данные в CSV уже отмасштабированы, 
-    # но для новых входных данных нужно будет применить то же масштабирование)
-    return model, X.columns
-
-# Загружаем данные и обучаем модель
-df = load_data()
-model, feature_names = train_model(df)
-
-# --- 2. Интерфейс Streamlit ---
+st.set_page_config(page_title="KNN Классификация", layout="wide")
 st.title('Классификация методом KNN')
-st.write("Введите параметры объекта для предсказания:")
+st.write("Загрузите ваш CSV-файл с данными (последняя колонка будет считаться целевой переменной).")
 
-# Создаем поля ввода для каждого признака
-# В реальном приложении лучше знать диапазоны, но для примера используем слайдеры
-input_data = {}
-for feature in feature_names:
-    # Берем минимальное и максимальное значение из обучающей выборки
-    min_val = float(df[feature].min())
-    max_val = float(df[feature].max())
-    mean_val = float(df[feature].mean())
-    
-    # Слайдер для ввода значения
-    input_data[feature] = st.slider(
-        f'Признак: {feature}', 
-        min_value=min_val, 
-        max_value=max_val, 
-        value=mean_val
-    )
+def load_data():
+    uploaded_file = st.file_uploader("Выберите CSV файл", type="csv")
+    if uploaded_file is not None:
+        # Читаем файл в DataFrame
+        df = pd.read_csv(uploaded_file)
+        st.write("Предпросмотр загруженных данных:")
+        st.dataframe(df.head())
+        return df
+    return None
 
-# Кнопка для запуска предсказания
-if st.button('Предсказать класс'):
-    # Преобразуем введенные данные в DataFrame
-    input_df = pd.DataFrame([input_data])
+df = load_data()
+
+if df is not None:
+    # Кнопка для запуска обучения
+    if st.button('Обучить модель KNN'):
+        with st.spinner('Обучение модели...'):
+            try:
+                # Предполагаем, что последняя колонка - это целевая переменная
+                target_col = df.columns[-1]
+                X = df.drop(columns=[target_col])
+                y = df[target_col]
+                
+                # Оставляем только числовые колонки (KNN не работает с текстом без кодирования)
+                X = X.select_dtypes(include=[np.number])
+                
+                if X.empty:
+                    st.error("В данных нет числовых признаков для обучения.")
+                else:
+                    # Масштабирование данных (важно для KNN)
+                    scaler = StandardScaler()
+                    X_scaled = scaler.fit_transform(X)
+                    
+                    # Обучаем модель
+                    model = KNeighborsClassifier(n_neighbors=5)
+                    model.fit(X_scaled, y)
+                    
+                    # Сохраняем модель и scaler в сессию
+                    st.session_state['model'] = model
+                    st.session_state['scaler'] = scaler
+                    st.session_state['features'] = X.columns
+                    st.session_state['target_name'] = target_col
+                    
+                    st.success(f"Модель обучена! Предсказываем колонку: '{target_col}'")
+            except Exception as e:
+                st.error(f"Ошибка при обучении: {e}")
+
+if 'model' in st.session_state:
+    st.markdown("---")
+    st.subheader("Введите параметры для предсказания")
     
-    # Делаем предсказание
-    prediction = model.predict(input_df)
+    input_data = {}
+    # Создаем поля ввода для каждого признака
+    for feature in st.session_state['features']:
+        # Берем среднее значение как дефолтное, чтобы пользователю было проще
+        default_val = float(st.session_state.get('scaler').mean_[st.session_state['features'].get_loc(feature)])
+        input_data[feature] = st.number_input(f"Значение для {feature}", value=default_val, format="%.2f")
     
-    st.success(f'Предсказанный класс: **{prediction[0]}**')
-    
-    # Вывод вероятностей (опционально)
-    st.write("Вероятности по классам:")
-    probs = model.predict_proba(input_df)[0]
-    for class_label, prob in zip(model.classes_, probs):
-        st.write(f"Класс {class_label}: {prob:.4f}")
+    if st.button('Предсказать класс'):
+        # Преобразуем введенные данные в DataFrame
+        input_df = pd.DataFrame([input_data])
+        
+        # Применяем то же масштабирование, что и при обучении
+        input_scaled = st.session_state['scaler'].transform(input_df)
+        
+        # Делаем предсказание
+        prediction = st.session_state['model'].predict(input_scaled)
+        
+        st.success(f"### Предсказанный класс: **{prediction[0]}**")
+        
+        # Вывод вероятностей
+        st.write("Вероятности по классам:")
+        probs = st.session_state['model'].predict_proba(input_scaled)[0]
+        prob_df = pd.DataFrame({
+            'Класс': st.session_state['model'].classes_,
+            'Вероятность': probs
+        })
+        st.dataframe(prob_df.sort_values(by='Вероятность', ascending=False))
