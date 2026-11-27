@@ -2,87 +2,88 @@ import streamlit as st
 import pandas as pd
 import numpy as np
 from sklearn.neighbors import KNeighborsClassifier
-from sklearn.preprocessing import StandardScaler
-import io
+from sklearn.preprocessing import MinMaxScaler
 
-st.set_page_config(page_title="KNN Классификация", layout="wide")
-st.title('Классификация методом KNN')
-st.write("Загрузите файл с данными")
-
+# --- 1. Загрузка и кэширование данных ---
+@st.cache_data
 def load_data():
-    uploaded_file = st.file_uploader("Выберите CSV файл", type="csv")
-    if uploaded_file is not None:
-        # Читаем файл в DataFrame
-        df = pd.read_csv(uploaded_file)
-        st.write("Предпросмотр загруженных данных:")
-        st.dataframe(df.head())
-        return df
-    return None
+    df = pd.read_csv('train_data.csv')
+    return df
 
+# --- 2. Обучение модели ---
+@st.cache_resource
+def train_model(df):
+    # Предполагаем, что последняя колонка - это 'churn'
+    X = df.drop(columns=['churn'])
+    y = df['churn']
+    
+    # Обучаем KNN (20 соседей, как в вашем примере)
+    model = KNeighborsClassifier(n_neighbors=20)
+    model.fit(X, y)
+    
+    # Сохраняем список признаков, чтобы знать, какие слайдеры создавать
+    features = X.columns.tolist()
+    
+    # Сохраняем min и max для каждого признака, чтобы настроить ползунки
+    min_vals = X.min().to_dict()
+    max_vals = X.max().to_dict()
+    
+    return model, features, min_vals, max_vals
+
+# --- 3. Интерфейс Streamlit ---
+st.set_page_config(page_title="KNN Отток клиентов", layout="wide")
+st.title('Прогнозирование оттока клиентов (KNN)')
+st.write("Введите параметры клиента, чтобы предсказать, уйдет он или нет.")
+
+# Загружаем данные и обучаем модель
 df = load_data()
+model, features, min_vals, max_vals = train_model(df)
 
-if df is not None:
-    # Кнопка для запуска обучения
-    if st.button('Обучить модель KNN'):
-        with st.spinner('Обучение модели...'):
-            try:
-                # Предполагаем, что последняя колонка - это целевая переменная
-                target_col = df.columns[-1]
-                X = df.drop(columns=[target_col])
-                y = df[target_col]
-                
-                # Оставляем только числовые колонки (KNN не работает с текстом без кодирования)
-                X = X.select_dtypes(include=[np.number])
-                
-                if X.empty:
-                    st.error("В данных нет числовых признаков для обучения.")
-                else:
-                    # Масштабирование данных (важно для KNN)
-                    scaler = StandardScaler()
-                    X_scaled = scaler.fit_transform(X)
-                    
-                    # Обучаем модель
-                    model = KNeighborsClassifier(n_neighbors=5)
-                    model.fit(X_scaled, y)
-                    
-                    # Сохраняем модель и scaler в сессию
-                    st.session_state['model'] = model
-                    st.session_state['scaler'] = scaler
-                    st.session_state['features'] = X.columns
-                    st.session_state['target_name'] = target_col
-                    
-                    st.success(f"Модель обучена! Предсказываем колонку: '{target_col}'")
-            except Exception as e:
-                st.error(f"Ошибка при обучении: {e}")
+# Создаем поля ввода для каждого признака
+st.subheader("Параметры клиента:")
+input_data = {}
 
-if 'model' in st.session_state:
+# Разбиваем на колонки для красоты
+cols = st.columns(2)
+for i, feature in enumerate(features):
+    # Берем минимальное и максимальное значение из данных
+    min_v = float(min_vals[feature])
+    max_v = float(max_vals[feature])
+    # Среднее значение как дефолтное
+    default_v = (min_v + max_v) / 2
+    
+    # Распределяем по колонкам
+    col = cols[i % 2]
+    # Используем number_input или slider. Если значения дробные, лучше number_input.
+    # Для простоты используем slider, если диапазон не слишком большой.
+    if max_v - min_v < 100: 
+        input_data[feature] = col.slider(
+            f'{feature}', 
+            min_value=min_v, 
+            max_value=max_v, 
+            value=default_v
+        )
+    else:
+        input_data[feature] = col.number_input(
+            f'{feature}', 
+            value=default_v
+        )
+
+# Кнопка для предсказания
+if st.button('Предсказать отток'):
+    # Преобразуем введенные данные в DataFrame
+    input_df = pd.DataFrame([input_data])
+    
+    # Делаем предсказание
+    prediction = model.predict(input_df)
+    probability = model.predict_proba(input_df)[0]
+    
     st.markdown("---")
-    st.subheader("Введите параметры для предсказания")
+    if prediction[0] == 1:
+        st.error(f"**Клиент, скорее всего, УЙДЕТ.** (Вероятность: {probability[1]:.2%})")
+    else:
+        st.success(f"**Клиент, скорее всего, ОСТАНЕТСЯ.** (Вероятность остаться: {probability[0]:.2%})")
     
-    input_data = {}
-    # Создаем поля ввода для каждого признака
-    for feature in st.session_state['features']:
-        # Берем среднее значение как дефолтное, чтобы пользователю было проще
-        default_val = float(st.session_state.get('scaler').mean_[st.session_state['features'].get_loc(feature)])
-        input_data[feature] = st.number_input(f"Значение для {feature}", value=default_val, format="%.2f")
-    
-    if st.button('Предсказать класс'):
-        # Преобразуем введенные данные в DataFrame
-        input_df = pd.DataFrame([input_data])
-        
-        # Применяем то же масштабирование, что и при обучении
-        input_scaled = st.session_state['scaler'].transform(input_df)
-        
-        # Делаем предсказание
-        prediction = st.session_state['model'].predict(input_scaled)
-        
-        st.success(f"### Предсказанный класс: **{prediction[0]}**")
-        
-        # Вывод вероятностей
-        st.write("Вероятности по классам:")
-        probs = st.session_state['model'].predict_proba(input_scaled)[0]
-        prob_df = pd.DataFrame({
-            'Класс': st.session_state['model'].classes_,
-            'Вероятность': probs
-        })
-        st.dataframe(prob_df.sort_values(by='Вероятность', ascending=False))
+    st.write("Детальные вероятности:")
+    st.write(f"Останется: {probability[0]:.4f}")
+    st.write(f"Уйдет: {probability[1]:.4f}")
