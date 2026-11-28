@@ -114,7 +114,6 @@ result = st.button('Распознать')
 if result:
     if df_train is not None and df_test is not None:
         with st.spinner('Обработка...'):
-            try:
                 acc, n_churn, total, predictions = train_and_predict(df_train, df_test)
 
                 st.write('Результаты распознавания:')
