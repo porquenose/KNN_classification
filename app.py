@@ -124,3 +124,7 @@ if result:
                 st.write('Предсказания для первых 10 клиентов:')
                 for i in range(min(10, len(predictions))):
                     st.write(f'Клиент {i+1}: {predictions[i]}')
+            except Exception as e:
+                st.error(f"Ошибка: {e}")
+    else:
+        st.warning("Загрузите оба файла!")
