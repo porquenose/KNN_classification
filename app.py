@@ -120,11 +120,3 @@ if result:
                 st.write('Результаты распознавания:')
                 st.write(f'Точность классификации: {acc:.4f}')
                 st.write(f'Клиентов, которые покинут банк: {n_churn}')
-                # Вывод предсказаний для первых 10
-                st.write('Предсказания для первых 10 клиентов:')
-                for i in range(min(10, len(predictions))):
-                    st.write(f'Клиент {i+1}: {predictions[i]}')
-            except Exception as e:
-                st.error(f"Ошибка: {e}")
-    else:
-        st.warning("Загрузите оба файла!")
